@@ -246,12 +246,12 @@ function frame(now) {
   const live = cutting || V.final; bomb.led.visible = Math.sin(now / (live ? 90 : 420)) > 0; bomb.spark.visible = live; bomb.spark.scale.setScalar(.03 + Math.random() * .025); if (V.phase === 'cut' && !calm) bomb.position.y = Math.abs(Math.sin(now / 90)) * .012; else bomb.position.y = 0;
   wiresG.children.forEach(o => { if (o.material.emissive && o.userData.wire !== undefined) { const h = mine && V.phase === 'cut' && o.userData.wire === hover; o.material.emissive.set(h ? 0xffffff : 0); o.material.emissiveIntensity = h ? .35 : 0; } });
   // kamera
-  const need = Math.max(.34, ...[...seats.values()].map(s => Math.abs(Math.atan2(s.p.x, layout.cam - s.p.z)) + .24)); let vf = 2 * Math.atan(Math.tan(Math.min(need, 1)) / asp); vf = clamp(vf, .66, asp < .8 ? 1.16 : 1.0);
+  const need = Math.max(.52, ...[...seats.values()].map(s => Math.abs(Math.atan2(s.p.x, layout.cam - s.p.z)) + .24)); let vf = 2 * Math.atan(Math.tan(Math.min(need, 1)) / asp); vf = clamp(vf, .78, asp < .8 ? 1.16 : 1.0);
   let ty = 0, tp = -.2; const wide = Math.atan(Math.tan(vf / 2) * asp); if (a) { const g = Math.atan2(a.x, layout.cam - a.z); ty = -clamp(g, -1, 1) * clamp((need - wide) / .25 + .22, .22, .95); } if (mine && cutting) { tp = -.5; vf = asp < .8 ? .86 : .7; ty = 0; }
-  manual = Math.max(0, manual - dt); if (!manual && !drag) { yaw = damp(yaw, ty, 3.2, dt); pitch = damp(pitch, tp, 3.2, dt); }
-  fov = damp(fov, T.MathUtils.radToDeg(vf) * zoom, 4, dt); cam.fov = fov; shake = Math.max(0, shake - dt * 1.4); const sh = shake * shake * .13;
+  manual = Math.max(0, manual - dt); const cd = snap ? 9 : dt; snap = false; if (!manual && !drag) { yaw = damp(yaw, ty, 3.2, cd); pitch = damp(pitch, tp, 3.2, cd); }
+  fov = damp(fov, T.MathUtils.radToDeg(vf) * zoom, 4, cd); cam.fov = fov; shake = Math.max(0, shake - dt * 1.4); const sh = shake * shake * .13;
   cam.position.set((Math.random() - .5) * sh, 1.62 + (Math.random() - .5) * sh + (calm ? 0 : Math.sin(now / 1500) * .006), layout.cam + (Math.random() - .5) * sh); cam.rotation.set(pitch, yaw, (Math.random() - .5) * sh * .4);
-  offY = damp(offY, dockH * .5, 5, dt); cam.setViewOffset(W, H, 0, offY, W, H); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+  offY = damp(offY, dockH * .5, 5, cd); cam.setViewOffset(W, H, 0, offY, W, H); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
   // na koho se dívám
   if (now - lookAt > 300) { lookAt = now; let best = null, bd = .3; seats.forEach((s, id) => { const d = Math.abs(Math.atan2(s.p.x, layout.cam - s.p.z) + yaw); if (d < bd) { bd = d; best = id; } }); if (mine && cutting) best = null; if (best !== sentLook) { sentLook = best; api.onLook(best); } }
   // hráči
@@ -268,7 +268,7 @@ function frame(now) {
   const o = dummy; let any = false; parts.userData.forEach((q, i) => { if (q.l > 0) { q.l -= dt; q.v.y -= q.g * dt; q.p.addScaledVector(q.v, dt); if (q.p.y < .03 && q.g > 0 && Math.hypot(q.p.x, q.p.z) < layout.r - .6) { q.p.y = .03; q.v.multiplyScalar(.3); } any = true; } o.position.copy(q.p); o.scale.setScalar(q.l > 0 ? q.s * Math.min(1, q.l / q.L * 2) : 0); o.rotation.set(i, i * 2, 0); o.updateMatrix(); parts.setMatrixAt(i, o.matrix); parts.setColorAt(i, q.c); }); parts.visible = any; parts.instanceMatrix.needsUpdate = parts.instanceColor.needsUpdate = true;
   R.render(scene, cam);
 }
-const dummy = new T.Object3D(); let labels = null, drag = null, ro;
+const dummy = new T.Object3D(); let labels = null, drag = null, ro, snap = true;
 
 /* ---------- Ovládání ---------- */
 const rc = new T.Raycaster(), mp = new T.Vector2();
@@ -284,7 +284,7 @@ function bind(c) {
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up); c.addEventListener('wheel', e => { e.preventDefault(); zoom = clamp(zoom * (1 + Math.sign(e.deltaY) * .07), .5, 1.25); }, { passive: false });
   c.addEventListener('webglcontextlost', e => { e.preventDefault(); api.ok = false; running = false; dispatchEvent(new Event('stage3d')); });
 }
-function mount(el, lab, dock) { host = el; labels = lab; el.append(R.domElement); host.w = 0; if (ro) ro.disconnect(); ro = new ResizeObserver(() => { dockH = dock.offsetHeight; }); ro.observe(dock); dockH = dock.offsetHeight; if (!running) { running = true; last = performance.now(); frames = 0; slow = .016; requestAnimationFrame(frame); } }
+function mount(el, lab, dock) { host = el; labels = lab; el.append(R.domElement); host.w = 0; if (ro) ro.disconnect(); ro = new ResizeObserver(() => { dockH = dock.offsetHeight; }); ro.observe(dock); dockH = dock.offsetHeight; if (!running) { running = true; last = performance.now(); frames = 0; slow = .016; snap = true; requestAnimationFrame(frame); } }
 function unmount() { running = false; host = null; if (ro) ro.disconnect(); }
 function thumbs() {
   const s = new T.Scene(); s.environment = scene.environment; s.environmentIntensity = .5; s.add(new T.HemisphereLight(0xfff2d8, 0x4a3520, 1.3)); const l = new T.DirectionalLight(0xffe2b0, 2.6); l.position.set(2, 4, 5); s.add(l);

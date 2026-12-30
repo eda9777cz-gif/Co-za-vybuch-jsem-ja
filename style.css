@@ -102,7 +102,7 @@ body.three{overflow:hidden}
 .gap{flex:1;pointer-events:none}
 .three .dock{width:min(720px,calc(100% - 24px));margin:0 auto;border-radius:20px;min-height:0;padding:14px 20px;gap:9px;background:#092727ee}
 .three .dock h2{font-size:clamp(19px,2.3vw,26px)}.three .votes button{padding:12px 24px;font-size:clamp(19px,2.2vw,25px)}
-.three .foot{background:none;padding:8px 14px 12px;flex-wrap:nowrap}.three .emo{flex-wrap:nowrap}.three .emo button,.three .foot .ghost{background:#092727d9}.three .log{text-shadow:0 1px 3px #000;opacity:1;min-width:0;overflow:hidden}
+.three .foot{background:none;padding:8px 14px 12px;flex-wrap:nowrap}.three .emo{flex-wrap:nowrap}.three .emo button,.three .foot .ghost{white-space:nowrap;background:#092727d9}.three .log{text-shadow:0 1px 3px #000;opacity:1;min-width:0;overflow:hidden}
 .mech{display:flex;align-items:center;gap:7px;background:#092727ee;border-radius:12px;padding:6px 12px;white-space:nowrap;font-size:14px}.mech.act{outline:3px solid var(--corn)}
 .mech .tag{position:static;transform:none;min-width:0;max-width:none;font-size:16px;font-style:normal;padding:4px 10px;background:var(--corn);width:auto}
 .wbtn{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.wbtn button{padding:9px 16px}

@@ -33,5 +33,5 @@
     }).join('');
     return `<svg class="bomb" viewBox="0 0 ${W} 240"><rect x="16" y="14" width="388" height="52" rx="14" fill="#2b2320"/><rect x="16" y="174" width="388" height="52" rx="14" fill="#2b2320"/><g fill="#c9a24a">${wires.map((w, i) => { const x = n === 1 ? 210 : 50 + gap * i; return `<circle cx="${x}" cy="60" r="8"/><circle cx="${x}" cy="180" r="8"/>`; }).join('')}</g><text x="210" y="44" text-anchor="middle" class="btx">POZOR, VÝBUŠNÉ ZELÍ</text><circle class="led" cx="384" cy="36" r="6"/>${ws}</svg>`;
   }
-  globalThis.ART = { veg, bomb, V };
+  globalThis.ART = { veg, bomb, V, HEX, CZ };
 })();

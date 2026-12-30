@@ -8,7 +8,7 @@
   // Token drží místo u stolu po obnovení stránky; je v sessionStorage, takže druhá karta = druhý hráč.
   let token = store.get('token'); if (!token) { token = rid(20); store.set('token', token); }
 
-  let V = null, send = () => {}, S = null, err = '', busy = false, lastFx = null, draft = {}, myName = store.get('name') || '', myChar = +(store.get('char') ?? Math.floor(Math.random() * 8));
+  let V = null, sendLook = () => {}, send = () => {}, S = null, err = '', busy = false, lastFx = null, draft = {}, myName = store.get('name') || '', myChar = +(store.get('char') ?? Math.floor(Math.random() * 8));
   // Odkaz: #KÓD-tajemství. Tajemství je klíč k náhradnímu spojení.
   const hm = location.hash.slice(1).match(/^([A-Za-z]{4})(?:-([a-z0-9]{16}))?$/) || [];
   let code = (hm[1] || '').toUpperCase(), secret = hm[2] || '';
@@ -24,6 +24,12 @@
     const save = () => store.set('host', JSON.stringify({ S, code, secret, tokens }));
     const push = () => { save(); for (const [id, c] of conns) if (c.open) c.send({ t: 'state', v: KB.view(S, id) }); update(KB.view(S, S.hostId)); };
     const run = (id, a) => { if (KB.act(S, id, a, Date.now(), id === S.hostId)) { for (const [k, c] of conns) if (!S.players.some(p => p.id === k)) { c.send({ t: 'kicked' }); conns.delete(k); setTimeout(() => c.close(), 400); } push(); } };
+    const lookT = {};
+    function shareLook(id, to) {
+      if (to !== null && !S.players.some(p => p.id === to)) return; const now = Date.now(); if (now - (lookT[id] || 0) < 150) return; lookT[id] = now;
+      for (const [k, c] of conns) if (k !== id && c.open) c.send({ t: 'look', id, to });
+      if (id !== S.hostId && window.STAGE3D) STAGE3D.look(id, to);
+    }
     function join(c, m) {
       const tk = String(m.token || '').slice(0, 40); if (tk.length < 10) return;
       let id = tokens[tk], p = id && S.players.find(x => x.id === id);
@@ -40,7 +46,7 @@
         if (m.t === 'hello' && !c.pid) return join(c, m);
         if (!c.pid || conns.get(c.pid) !== c) return;
         seen[c.pid] = Date.now();
-        if (m.t === 'ping') c.send({ t: 'pong' }); else if (m.t === 'act') run(c.pid, m.a);
+        if (m.t === 'look') return shareLook(c.pid, m.to); if (m.t === 'ping') c.send({ t: 'pong' }); else if (m.t === 'act') run(c.pid, m.a);
       });
       c.on('close', () => { if (c.pid && conns.get(c.pid) === c) { conns.delete(c.pid); if (KB.setConn(S, c.pid, false, Date.now())) push(); } });
     }
@@ -49,7 +55,7 @@
       peer.on('open', () => {
         net(''); if (up) return; up = true; busy = false;
         if (!S) { S = KB.create(); S.hostId = rid(6); tokens[token] = S.hostId; KB.addPlayer(S, S.hostId, myName, myChar); }
-        history.replaceState(null, '', hash()); send = a => run(S.hostId, a); push();
+        history.replaceState(null, '', hash()); send = a => run(S.hostId, a); sendLook = to => shareLook(S.hostId, to); push();
       });
       peer.on('connection', wire);
       peer.on('disconnected', () => { if (up) { net('Spojení se serverem vypadlo, obnovuji…'); setTimeout(() => { try { peer.reconnect(); } catch {} }, 2000); } });
@@ -95,7 +101,8 @@
     }
     function data(cc, m) {
       if (cc !== c || !m) return; last = Date.now();
-      if (m.t === 'state') { cc.got = true; far = !!cc.far; opened = true; attempt = 0; busy = false; net(''); store.set('room', code); history.replaceState(null, '', hash()); send = a => cc.open && cc.send({ t: 'act', a }); update(m.v); }
+      if (m.t === 'state') { cc.got = true; far = !!cc.far; opened = true; attempt = 0; busy = false; net(''); store.set('room', code); history.replaceState(null, '', hash()); send = a => cc.open && cc.send({ t: 'act', a }); sendLook = to => cc.open && cc.send({ t: 'look', to }); update(m.v); }
+      if (m.t === 'look' && window.STAGE3D) STAGE3D.look(m.id, m.to);
       if (m.t === 'kicked') fail('Hostitel tě odebral z místnosti.');
       if (m.t === 'full') fail('Místnost je plná (max. 8 hráčů).');
     }
@@ -116,6 +123,7 @@
   function add(html, ms) { const e = document.createElement('div'); e.innerHTML = html; const n = e.firstChild; layer.append(n); setTimeout(() => n.remove(), ms); return n; }
   const EGG = '<div class="egg"><svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice"><path d="M200 30c60-26 90 20 130 26 50 10 40 60 20 84-20 26 20 60-24 80-40 16-70-14-120 4-50 16-90 10-110-20-18-26-60-20-60-66 0-40 40-40 60-66 22-30 60-24 104-42Z" fill="#fffdf4"/><circle cx="200" cy="130" r="52" fill="#f7b52c"/><circle cx="184" cy="112" r="13" fill="#ffe08a"/></svg></div>';
   function play(f) {
+    if (window.STAGE3D) STAGE3D.fx(f);
     const mine = f.who === V.me;
     switch (f.type) {
       case 'start': add('<div class="shout s">Hádej, kdo jsi!</div>', 1800); tone(440, .15); tone(660, .3, 'triangle', .15); break;
@@ -145,29 +153,34 @@
   let shell = '', regions = {}, aim = null;
   // Oblast se přepíše jen při změně, aby se nesmazal rozepsaný text.
   function put(sel, html) { if (regions[sel] === html) return; regions[sel] = html; const el = $(sel), f = document.activeElement, k = f && el.contains(f) && f.dataset.d, pos = k && f.selectionStart; el.innerHTML = html; el.querySelectorAll('[data-d]').forEach(i => { if (draft[i.dataset.d]) i.value = draft[i.dataset.d]; }); const n = k ? el.querySelector(`[data-d="${k}"]`) : el.querySelector('[data-auto]'); if (n && (k || matchMedia('(pointer:fine)').matches)) { n.focus(); if (k) try { n.setSelectionRange(pos, pos); } catch {} } }
-  function setShell(name, html) { if (shell !== name) { shell = name; regions = {}; app.innerHTML = html; } }
+  function setShell(name, html) { if (shell !== name) { if (shell === 'game3d') STAGE3D.unmount(); document.body.classList.toggle('three', name === 'game3d'); shell = name; regions = {}; app.innerHTML = html; } }
   const P = id => V.players.find(p => p.id === id) || { name: '?' };
 
   function render() {
     if (!V) return home();
     if (V.phase === 'lobby') return lobby();
-    setShell('game', '<div class="bulbs"></div><header id="top"></header><main class="table"><div class="seats" id="seats"></div></main><div class="plank"></div><section class="dock" id="dock" aria-live="polite"></section><footer class="foot" id="foot"></footer>');
+    const G = window.STAGE3D && STAGE3D.ok ? STAGE3D : null;
+    if (G) { if (shell !== 'game3d') { setShell('game3d', '<div id="view"></div><div id="labels"></div><header id="top"></header><div class="gap"></div><div class="hud" id="hud"><section class="dock" id="dock" aria-live="polite"></section><footer class="foot" id="foot"></footer></div>'); G.mount($('#view'), $('#labels'), $('#hud')); } }
+    else setShell('game', '<div class="bulbs"></div><header id="top"></header><main class="table"><div class="seats" id="seats"></div></main><div class="plank"></div><section class="dock" id="dock" aria-live="polite"></section><footer class="foot" id="foot"></footer>');
     const isHost = V.host === V.me, w = V.settings.warm;
     put('#top', `<span class="big">Kdo bouchne?</span><span class="pill">Místnost ${esc(code)}</span>${V.phase === 'write' || V.phase === 'over' ? '' : `<span class="pill">${V.final ? 'Poslední otázka' : V.lap <= w ? `Rozcvička ${V.lap}/${w}` : `Okruh ${V.lap} · 💣 ostrá`}</span>`}<button class="ghost sm" data-a="mute">${mute ? '🔇 Zapnout zvuk' : '🔊 Zvuk'}</button>`);
-    put('#seats', V.players.map(seat).join(''));
-    put('#dock', dock());
-    put('#foot', `<div class="emo">${KB.EMOTES.map(e => `<button data-emote="${e}" aria-label="Reakce ${e}">${e}</button>`).join('')}</div>${isHost && !['over', 'result', 'boom', 'win', 'safe', 'wrong'].includes(V.phase) ? '<button class="ghost sm" data-a="force">⏭ Posunout hru dál</button>' : ''}<div class="log">${V.log.slice(-3).map(esc).join('<br>')}</div>`);
+    if (G) { put('#labels', V.players.filter(p => p.id !== V.me).map(label).join('')); G.update(V); } else put('#seats', V.players.map(seat).join(''));
+    put('#dock', dock(G));
+    put('#foot', `${G ? mine3d() : ''}<div class="emo">${KB.EMOTES.map(e => `<button data-emote="${e}" aria-label="Reakce ${e}">${e}</button>`).join('')}</div>${isHost && !['over', 'result', 'boom', 'win', 'safe', 'wrong'].includes(V.phase) ? '<button class="ghost sm" data-a="force">⏭ Posunout hru dál</button>' : ''}<div class="log">${V.log.slice(-3).map(esc).join('<br>')}</div>`);
   }
+  const state = p => !p.conn ? 'odpojen' : p.status === 'dead' ? 'vybouchl/a' : p.status === 'safe' ? `${p.rank}. místo${p.nc ? ' · 🃏' + p.nc : ''}` : p.status === 'watch' ? 'hraje od dalšího kola' : V.phase === 'write' ? (p.voted ? 'hotovo ✔' : 'píše…') : `<span title="Zbývající ANO">${'●'.repeat(p.yes)}${'○'.repeat(Math.max(0, 3 - p.yes))}</span>${p.extra ? ' ✂️+' + p.extra : ''}`;
+  const ballot = p => p.vote ? `<span class="ballot ${p.vote}">${{ yes: 'ANO', no: 'NE', maybe: 'MOŽNÁ' }[p.vote]}</span>` : ['vote', 'judge'].includes(V.phase) && p.voted ? '<span class="ballot">✔</span>' : '';
+  function label(p) { return `<div class="lab${p.id === V.active ? ' act' : ''}${p.conn ? '' : ' off'}" data-seat="${esc(p.id)}"><b>${esc(p.name)}</b> <span class="st">${state(p)}</span>${ballot(p)}<span class="sr">${p.word ? 'na čele: <i class="tag">' + esc(p.word) + '</i>' : ''}</span>${V.host === V.me && !p.conn ? `<button class="sm" data-kick="${esc(p.id)}">Odebrat</button>` : ''}</div>`; }
+  function mine3d() { const p = P(V.me); return `<div class="mech${p.id === V.active ? ' act' : ''}" data-seat="${esc(p.id)}">${p.hidden ? '<i class="tag">?</i>' : p.word ? `<i class="tag">${esc(p.word)}</i>` : ''}<b>${esc(p.name)}</b> <span class="st">${state(p)}</span></div>`; }
   function seat(p, i) {
     const act = p.id === V.active, danger = act && ['cut', 'pick', 'wrong'].includes(V.phase);
     const mood = p.status === 'dead' ? 'dead' : p.status === 'safe' ? 'win' : danger ? 'scared' : '';
-    const st = !p.conn ? 'odpojen' : p.status === 'dead' ? 'vybouchl/a' : p.status === 'safe' ? `${p.rank}. místo${p.nc ? ' · 🃏' + p.nc : ''}` : p.status === 'watch' ? 'hraje od dalšího kola' : V.phase === 'write' ? (p.voted ? 'hotovo ✔' : 'píše…') : `<span title="Zbývající ANO">${'●'.repeat(p.yes)}${'○'.repeat(Math.max(0, 3 - p.yes))}</span>${p.extra ? ' ✂️+' + p.extra : ''}`;
-    const bal = p.vote ? `<span class="ballot ${p.vote}">${{ yes: 'ANO', no: 'NE', maybe: 'MOŽNÁ' }[p.vote]}</span>` : ['vote', 'judge'].includes(V.phase) && p.voted ? '<span class="ballot">✔</span>' : '';
+    const st = state(p), bal = ballot(p);
     const tag = p.hidden ? '<div class="tag q">?</div>' : p.word ? `<div class="tag${p.word.length > 10 ? ' long' : ''}">${esc(p.word)}</div>` : '';
     return `<div class="seat${act ? ' act' : ''}${p.conn ? '' : ' off'}" data-seat="${esc(p.id)}" style="--r:${[-4, 3, -2, 4, -3, 2, -4, 3][i % 8]}deg"><div class="fig">${ART.veg(p.char, mood)}${tag}${bal}</div><div class="nm">${esc(p.name)}${p.id === V.me ? ' (ty)' : ''}</div><div class="st">${st}</div>${V.host === V.me && !p.conn ? `<button class="sm" data-kick="${esc(p.id)}">Odebrat</button>` : ''}</div>`;
   }
   const quoted = () => V.question ? `„${esc(V.question)}“` : 'Otázka padla nahlas.';
-  function dock() {
+  function dock(G) {
     const me = P(V.me), a = P(V.active), mine = V.active === V.me, an = esc(a.name), n = V.wires.filter(w => !w.cut).length;
     const chaos = cards(me);
     switch (V.phase) {
@@ -180,8 +193,8 @@
       case 'result': { const o = V.outcome, t = V.tally; return `<div class="votes"><h2 style="font-size:54px;color:${{ yes: 'var(--leaf)', no: 'var(--tom)', maybe: 'var(--corn)' }[o]}">${{ yes: 'ANO', no: 'NE', maybe: 'MOŽNÁ' }[o]}</h2></div><p>${quoted()}</p><p>ANO ${t.yes} · MOŽNÁ ${t.maybe} · NE ${t.no}</p>`; }
       case 'judge': return mine ? `<h2>Tipuješ „${esc(V.guess)}“</h2><p>Ostatní rozhodují, jestli to uznají.</p>` : `<h2>${an} tipuje „${esc(V.guess)}“</h2><p>Na čele má „${esc(a.word || '')}“. Uznáte to?</p><div class="votes${V.myVote ? ' sel' : ''}"><button class="y${V.myVote === 'yes' ? ' on' : ''}" data-vote="yes">Uznat</button><button class="n${V.myVote === 'no' ? ' on' : ''}" data-vote="no">Neuznat</button></div>`;
       case 'wrong': return `<h2>„${esc(V.guess)}“ je vedle</h2><p>${mine ? 'Bomba jede k tobě.' : 'Bomba jede na stůl: ' + an + '.'}</p>`;
-      case 'cut': return `<h2>${mine ? 'Vyber drát a přestřihni ho' : an + ' stříhá'}</h2>${ART.bomb(V.wires, mine)}<p>Jeden z ${n} drátů bombu odpálí.${a.extra ? ' Pak stříhá znovu!' : ''}</p>${chaos}`;
-      case 'safe': return `<h2>Nic. ${mine ? 'Žiješ!' : an + ' žije.'}</h2>${ART.bomb(V.wires, false)}`;
+      case 'cut': return `<h2>${mine ? 'Vyber drát a přestřihni ho' : an + ' stříhá'}</h2>${G ? mine ? `<div class="wbtn">${V.wires.map((w, i) => w.cut ? '' : `<button data-cut="${i}" style="background:${ART.HEX[w.c]}" aria-label="Přestřihnout ${ART.CZ[w.c]} drát">✂️</button>`).join('')}</div>` : '' : ART.bomb(V.wires, mine)}<p>${G && mine ? 'Klikni na drát na bombě nebo na barvu tady. ' : ''}Jeden z ${n} drátů bombu odpálí.${a.extra ? ' Pak stříhá znovu!' : ''}</p>${chaos}`;
+      case 'safe': return `<h2>Nic. ${mine ? 'Žiješ!' : an + ' žije.'}</h2>${G ? '' : ART.bomb(V.wires, false)}`;
       case 'boom': return `<h2>${mine ? 'Bouchlo to v tobě' : an + ' bouchne'}</h2><p>Na čele bylo „${esc(a.word || '')}“.</p><p>${mine && !V.final ? 'Zůstáváš u stolu a dál hlasuješ.' : ''}</p>`;
       case 'win': return `<h2>${mine ? 'Uhodl/a jsi' : an + ' to má'}: ${esc(a.word || '')}</h2>`;
       case 'pick': return mine ? `<h2>Které slovo máš na čele?</h2><div class="opts">${V.options.map((o, i) => `<button data-pick="${i}">${esc(o)}</button>`).join('')}</div><p>Špatná volba odpálí bombu.</p>` : `<h2>${an} vybírá své slovo</h2><div class="opts">${V.options.map(o => `<span class="pill">${esc(o)}</span>`).join('')}</div>`;
@@ -255,6 +268,11 @@
   document.addEventListener('click', e => { const b = e.target.closest(SEL); if (b && !b.disabled) click(b); });
   document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.wire[data-cut]')) { e.preventDefault(); click(e.target); } });
 
+  addEventListener('stage3d', () => {
+    const G = window.STAGE3D; G.onCut = i => send({ t: 'cut', i }); G.onVote = v => send({ t: 'vote', v }); G.onLook = to => sendLook(to);
+    if (!G.ok) document.body.classList.remove('three'); if (G.thumbs.length === 8) ART.veg = i => `<img src="${G.thumbs[i] || G.thumbs[0]}" alt="" draggable="false">`;
+    regions = {}; if (V || shell === 'home') render();
+  });
   render();
   // Po obnovení stránky se vrať, kde jsi byl/a.
   let r = null; try { r = JSON.parse(sessionStorage.getItem('kb_host')); } catch {}

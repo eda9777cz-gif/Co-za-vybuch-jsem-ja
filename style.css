@@ -49,6 +49,7 @@ header .big{color:var(--corn);font-size:22px;margin-right:auto}
 /* ovládání */
 .dock{background:var(--deep);padding:16px;display:grid;justify-items:center;gap:12px;text-align:center;min-height:216px;align-content:center}
 .dock h2{font-size:clamp(21px,3vw,31px)}.dock p{margin:0;max-width:60ch}
+.dock form button{white-space:nowrap}
 .dock form{display:flex;gap:10px;width:min(620px,100%)}
 .votes{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
 .votes button{font-family:Titan,Nunito;font-weight:400;font-size:clamp(20px,3vw,28px);padding:15px 26px}

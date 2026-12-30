@@ -1,5 +1,9 @@
 # Kdo bouchne? 💣
 
+## ▶️ [HRÁT HRU](https://eda9777cz-gif.github.io/Co-za-vybuch-jsem-ja/)
+
+https://eda9777cz-gif.github.io/Co-za-vybuch-jsem-ja/
+
 Párty hra do prohlížeče pro 2–8 lidí. Každý má na čele slovo, které vidí všichni kromě něj. Ptáš se ano/ne, stůl hlasuje a za každé NE stříháš drát na bombě.
 
 ## Jak hrát
@@ -19,6 +23,6 @@ Párty hra do prohlížeče pro 2–8 lidí. Každý má na čele slovo, které 
 
 ## Vývoj
 
-Bez sestavení, stačí jakýkoli statický server. `engine.js` jsou pravidla, `words.js` balíčky slov, `art.js` grafika, `game.js` síť a obrazovka. Hráči se propojují přímo přes WebRTC ([PeerJS](https://peerjs.com)).
+Bez sestavení, stačí jakýkoli statický server. `engine.js` jsou pravidla, `words.js` balíčky slov, `art.js` grafika, `game.js` síť a obrazovka. Hráči se propojují přímo přes WebRTC ([PeerJS](https://peerjs.com)). Když přímé spojení neprojde, `relay.js` pošle zprávy zašifrovaně přes veřejné MQTT brokery. Klíč je v odkazu, proto kamarádům posílej celý odkaz, ne jen kód.
 
 Hra je inspirovaná žánrem „hádej, kdo jsem“ a hrou *WHAT THE BOOM AM I?* od Good Mood Games. Není s ní nijak spojená a nepoužívá její grafiku ani texty.

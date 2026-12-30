@@ -4,21 +4,24 @@
   const store = { get(k) { try { return sessionStorage.getItem('kb_' + k) || localStorage.getItem('kb_' + k); } catch { return null; } }, set(k, v, loc) { try { (loc ? localStorage : sessionStorage).setItem('kb_' + k, v); } catch {} }, del(k) { try { sessionStorage.removeItem('kb_' + k); } catch {} } };
   const rid = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
   const mkCode = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), b => 'ABCDEFGHJKLMNPRSTUVXYZ'[b % 22]).join('');
-  const PRE = 'kdobouchne-cz-v1-', peerOpts = () => Object.assign({ debug: 0 }, window.__PEER_OPTS || {});
+  const PRE = 'kdobouchne-cz-v1-', peerOpts = () => Object.assign({ debug: 0, config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] } }, window.__PEER_OPTS || {});
   // Token drží místo u stolu po obnovení stránky; je v sessionStorage, takže druhá karta = druhý hráč.
   let token = store.get('token'); if (!token) { token = rid(20); store.set('token', token); }
 
   let V = null, send = () => {}, S = null, err = '', busy = false, lastFx = null, draft = {}, myName = store.get('name') || '', myChar = +(store.get('char') ?? Math.floor(Math.random() * 8));
-  let code = (location.hash.slice(1).match(/^[A-Za-z]{4}$/) || [''])[0].toUpperCase();
+  // Odkaz: #KÓD-tajemství. Tajemství je klíč k náhradnímu spojení.
+  const hm = location.hash.slice(1).match(/^([A-Za-z]{4})(?:-([a-z0-9]{16}))?$/) || [];
+  let code = (hm[1] || '').toUpperCase(), secret = hm[2] || '';
+  const linkCode = code, hash = () => '#' + code + (secret ? '-' + secret : '');
   const net = t => { const n = $('#net'); n.hidden = !t; n.textContent = t || ''; };
 
   /* ---------- Hostitel ---------- */
   function host(restored) {
     busy = true; render();
     let conns = new Map(), tokens = {}, seen = {}, tries = 0, peer, up = false;
-    if (restored) { S = restored.S; code = restored.code; tokens = restored.tokens; S.players.forEach(p => { if (p.id !== S.hostId) { p.conn = false; p.gone = Date.now(); } }); }
-    else { S = null; code = mkCode(); }
-    const save = () => store.set('host', JSON.stringify({ S, code, tokens }));
+    if (restored) { S = restored.S; code = restored.code; secret = restored.secret; tokens = restored.tokens; S.players.forEach(p => { if (p.id !== S.hostId) { p.conn = false; p.gone = Date.now(); } }); }
+    else { S = null; code = mkCode(); secret = rid(16); }
+    const save = () => store.set('host', JSON.stringify({ S, code, secret, tokens }));
     const push = () => { save(); for (const [id, c] of conns) if (c.open) c.send({ t: 'state', v: KB.view(S, id) }); update(KB.view(S, S.hostId)); };
     const run = (id, a) => { if (KB.act(S, id, a, Date.now(), id === S.hostId)) { for (const [k, c] of conns) if (!S.players.some(p => p.id === k)) { c.send({ t: 'kicked' }); conns.delete(k); setTimeout(() => c.close(), 400); } push(); } };
     function join(c, m) {
@@ -46,7 +49,7 @@
       peer.on('open', () => {
         net(''); if (up) return; up = true; busy = false;
         if (!S) { S = KB.create(); S.hostId = rid(6); tokens[token] = S.hostId; KB.addPlayer(S, S.hostId, myName, myChar); }
-        history.replaceState(null, '', '#' + code); send = a => run(S.hostId, a); push();
+        history.replaceState(null, '', hash()); send = a => run(S.hostId, a); push();
       });
       peer.on('connection', wire);
       peer.on('disconnected', () => { if (up) { net('Spojení se serverem vypadlo, obnovuji…'); setTimeout(() => { try { peer.reconnect(); } catch {} }, 2000); } });
@@ -56,6 +59,11 @@
       });
     }
     open();
+    const far = new Map(), relay = new Relay(secret, 'h', (from, m) => {
+      if (!S || !up) return; let c = far.get(from);
+      if (!c || !c.open) { if (!m || m.t !== 'hello') return; if (far.size > 60) far.delete(far.keys().next().value); c = relay.conn(from); far.set(from, c); wire(c); }
+      c.emit('data', m);
+    });
     setInterval(() => {
       if (!S || !up) return; const now = Date.now(); let ch = KB.tick(S, now);
       for (const id of conns.keys()) if (now - (seen[id] || 0) > 12000 && KB.setConn(S, id, false, now)) ch = true; else if (now - (seen[id] || 0) < 5000 && KB.setConn(S, id, true, now)) ch = true;
@@ -67,29 +75,35 @@
   /* ---------- Host → klient ---------- */
   function join() {
     busy = true; err = ''; render();
-    let peer, c, last = 0, stop = false, attempt = 0, opened = false;
-    const fail = t => { stop = true; busy = false; V = null; lastFx = null; err = t; net(''); store.del('room'); try { peer.destroy(); } catch {} render(); };
+    if (code !== linkCode) secret = '';
+    let relay, far = false, peer, c, last = 0, stop = false, attempt = 0, opened = false;
+    const fail = t => { stop = true; busy = false; V = null; lastFx = null; err = t; net(''); store.del('room'); drop(); render(); };
+    const drop = () => { c = null; try { peer && peer.destroy(); } catch {} peer = null; if (relay) relay.destroy(); relay = null; };
     function dial() {
-      if (stop) return; try { peer && peer.destroy(); } catch {}
-      attempt++; last = Date.now(); peer = new Peer(peerOpts());
-      const mine = peer;
-      peer.on('open', () => {
-        c = peer.connect(PRE + code, { reliable: true, serialization: 'json' }); const cc = c;
-        c.on('open', () => cc.send({ t: 'hello', token, name: myName, char: myChar }));
-        c.on('data', m => {
-          if (cc !== c) return; last = Date.now();
-          if (m.t === 'state') { opened = true; attempt = 0; busy = false; net(''); store.set('room', code); history.replaceState(null, '', '#' + code); send = a => cc.open && cc.send({ t: 'act', a }); update(m.v); }
-          if (m.t === 'kicked') fail('Hostitel tě odebral z místnosti.');
-          if (m.t === 'full') fail('Místnost je plná (max. 8 hráčů).');
-        });
-      });
+      if (stop) return; drop(); attempt++; last = Date.now();
+      if (far) return dialRelay();
+      peer = new Peer(peerOpts()); const mine = peer;
+      // Přímé spojení má 6 s, pak přijde na řadu náhradní.
+      if (secret) setTimeout(() => { if (!stop && mine === peer && !(c && c.got)) { drop(); last = Date.now(); dialRelay(); } }, 6000);
+      peer.on('open', () => { if (mine !== peer) return; const cc = c = peer.connect(PRE + code, { reliable: true, serialization: 'json' }); cc.on('open', () => hello(cc)); cc.on('data', m => data(cc, m)); });
       peer.on('error', e => { if (mine !== peer || stop) return; if (e.type === 'peer-unavailable' && !opened) fail(`Místnost ${code} neexistuje. Zkontroluj kód a jestli má hostitel hru otevřenou.`); });
+    }
+    const hello = cc => cc.send({ t: 'hello', token, name: myName, char: myChar });
+    function dialRelay() {
+      const rl = relay = new Relay(secret, rid(12), (f, m) => { if (f === 'h' && relay === rl && c) data(c, m); });
+      rl.ready.then(() => { if (relay === rl) { c = rl.conn('h'); c.far = true; last = Date.now(); hello(c); } });
+    }
+    function data(cc, m) {
+      if (cc !== c || !m) return; last = Date.now();
+      if (m.t === 'state') { cc.got = true; far = !!cc.far; opened = true; attempt = 0; busy = false; net(''); store.set('room', code); history.replaceState(null, '', hash()); send = a => cc.open && cc.send({ t: 'act', a }); update(m.v); }
+      if (m.t === 'kicked') fail('Hostitel tě odebral z místnosti.');
+      if (m.t === 'full') fail('Místnost je plná (max. 8 hráčů).');
     }
     dial();
     const iv = setInterval(() => {
       if (stop) return clearInterval(iv);
       if (c && c.open) c.send({ t: 'ping' });
-      if (Date.now() - last > 11000) { if (!opened && attempt >= 3) return fail('Nedaří se spojit s hostitelem. Zkuste jinou síť nebo ať místnost založí někdo jiný.'); if (opened) net('Spojení vypadlo, připojuji znovu…'); dial(); }
+      if (Date.now() - last > 11000) { if (!opened && attempt >= 3) return fail('Nedaří se spojit s hostitelem. ' + (secret ? 'Zkus jinou síť nebo ať místnost založí někdo jiný.' : 'Otevři hru přes celý odkaz od hostitele, ne jen přes kód.') + ''); if (opened) net('Spojení vypadlo, připojuji znovu…'); dial(); }
     }, 2500);
   }
 
@@ -200,7 +214,7 @@
     put('#left', `<div>Kód místnosti<div class="code">${esc(code)}</div></div><button class="corn" data-a="copy">Zkopírovat odkaz pro kamarády</button>
       <div class="who">${V.players.map(p => `<div data-seat="${esc(p.id)}">${ART.veg(p.char, '')}<br>${esc(p.name)}${p.id === V.host ? ' 👑' : ''}${p.conn ? '' : ' (odpojen)'}${h && p.id !== V.me ? `<br><button class="ghost sm" data-kick="${esc(p.id)}">Odebrat</button>` : ''}</div>`).join('')}</div>
       <div>Tvoje postavička<div class="pickc">${ART.V.map((v, i) => `<button class="${me.char === i ? 'on' : ''}" data-char="${i}" aria-label="${v.n}" ${V.players.some(p => p.char === i && p.id !== V.me) ? 'disabled' : ''}>${ART.veg(i, '')}</button>`).join('')}</div></div>
-      ${h ? `<button class="go" data-a="start" ${V.players.filter(p => p.conn).length < 2 ? 'disabled' : ''}>${V.players.filter(p => p.conn).length < 2 ? 'Čeká se na druhého hráče' : 'Začít hru'}</button><p style="margin:0;font-size:14px">Hra běží u tebe v prohlížeči. Nech tuhle kartu otevřenou.</p>` : '<p style="margin:0">Hru spustí hostitel 👑.</p>'}`);
+      ${h ? `<button class="go" data-a="start" ${V.players.filter(p => p.conn).length < 2 ? 'disabled' : ''}>${V.players.filter(p => p.conn).length < 2 ? 'Čeká se na druhého hráče' : 'Začít hru'}</button><p style="margin:0;font-size:14px">Hra běží u tebe v prohlížeči, nech tuhle kartu otevřenou. Kamarádům posílej celý odkaz, je spolehlivější než samotný kód.</p>` : '<p style="margin:0">Hru spustí hostitel 👑.</p>'}`);
     put('#right', `<div><h2>Co bude na čele</h2><div class="chips">${chip('mode', 'cards', 'Balíčky slov', s.mode === 'cards')}${chip('mode', 'custom', 'Vlastní slova', s.mode === 'custom')}${chip('mode', 'numbers', 'Čísla 1–100', s.mode === 'numbers')}</div></div>
       ${s.mode === 'cards' ? `<div><h2>Balíčky</h2><div class="chips">${Object.entries(KB_WORDS).map(([k, c]) => chip('cats', s.cats.includes(k) ? s.cats.filter(x => x !== k) : [...s.cats, k], `${c.icon} ${c.name}`, s.cats.includes(k))).join('')}</div></div>` : ''}
       ${s.mode === 'custom' ? `<div><h2>Kolik slov napíše každý</h2><div class="chips">${[2, 3, 5].map(n => chip('each', n, n, s.each === n)).join('')}</div></div>` : ''}
@@ -224,7 +238,7 @@
     const d = el.dataset;
     if (d.a === 'host') { if (!busy && ready()) host(); }
     else if (d.a === 'mute') { mute = !mute; store.set('mute', mute ? '1' : '0'); render(); }
-    else if (d.a === 'copy') { const u = location.href.split('#')[0] + '#' + code; const done = () => { el.textContent = 'Zkopírováno ✔'; setTimeout(() => { regions = {}; render(); }, 1500); }; navigator.clipboard ? navigator.clipboard.writeText(u).then(done, () => prompt('Odkaz:', u)) : prompt('Odkaz:', u); }
+    else if (d.a === 'copy') { const u = location.href.split('#')[0] + hash(); const done = () => { el.textContent = 'Zkopírováno ✔'; setTimeout(() => { regions = {}; render(); }, 1500); }; navigator.clipboard ? navigator.clipboard.writeText(u).then(done, () => prompt('Odkaz:', u)) : prompt('Odkaz:', u); }
     else if (d.a === 'noaim') { aim = null; render(); }
     else if (d.a) send({ t: d.a });
     else if (d.vote) send({ t: 'vote', v: d.vote });
